@@ -1,0 +1,9 @@
+{
+  "name": "핀트립 — 장소 라이브러리 여행 플래너",
+  "short_name": "핀트립",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#1e6fff",
+  "icons": []
+}
