@@ -13,6 +13,9 @@ export type PlaceStatus = (typeof PLACE_STATUSES)[number];
 export const TRAVEL_MODES = ['도보', '대중교통', '자동차'] as const;
 export type TravelMode = (typeof TRAVEL_MODES)[number];
 
+// 요일 (0=일 … 6=토), 휴무일 표시용
+export const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'] as const;
+
 export interface Place {
   id: string;
   name: string;
@@ -25,6 +28,11 @@ export interface Place {
   priority: Priority;
   status: PlaceStatus;
   stayMin?: number; // 예상 체류시간(분)
+  // 영업 정보 (기획안 #3) — 수동 입력, 추천 루트가 반영
+  openMin?: number; // 영업 시작(분)
+  closeMin?: number; // 영업 종료(분)
+  closedDays?: number[]; // 정기 휴무 요일 (0=일 … 6=토)
+  needsReservation?: boolean; // 예약 필요
   memo?: string;
   sourceUrl?: string;
   createdAt: string;
@@ -110,6 +118,29 @@ export interface Voucher {
   createdAt: string;
 }
 
+// 지출 (기획안 12장 Expense) — 여행별 지출 관리
+export const EXPENSE_CATEGORIES = ['식비', '교통', '숙박', '관광·입장', '쇼핑', '기타'] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+export const EXPENSE_CATEGORY_META: Record<ExpenseCategory, { icon: string; color: string }> = {
+  식비: { icon: '🍽️', color: '#f0a202' },
+  교통: { icon: '🚄', color: '#5a6b7b' },
+  숙박: { icon: '🏨', color: '#1e6fff' },
+  '관광·입장': { icon: '🎟️', color: '#e4572e' },
+  쇼핑: { icon: '🛍️', color: '#a04ad9' },
+  기타: { icon: '💳', color: '#2a9d8f' },
+};
+
+export interface Expense {
+  id: string;
+  tripId: string;
+  category: ExpenseCategory;
+  title: string;
+  amount: number;
+  day?: number; // 선택: 며칠차
+  createdAt: string;
+}
+
 export interface PlaceFilter {
   query: string;
   country: string | null;
@@ -134,6 +165,7 @@ export interface AppState {
   tripPlaces: TripPlace[];
   itinerary: ItineraryItem[];
   vouchers: Voucher[];
+  expenses: Expense[];
   // 추천 원본 스냅샷(여행별) — '추천 원본으로 되돌리기'용 (기획안 9.4)
   drafts: Record<string, ItineraryItem[]>;
   activeTripId: string | null;

@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type {
   AppState,
   Category,
+  Expense,
   ItineraryItem,
   Place,
   PlaceFilter,
@@ -28,6 +29,7 @@ function initialState(): AppState {
         trips: (parsed.trips ?? []).map((t) => ({ ...t, pace: t.pace ?? '보통' })),
         // 이전 버전 바우처에 카테고리가 없으면 '기타'로 채운다
         vouchers: (parsed.vouchers ?? []).map((v) => ({ ...v, category: v.category ?? '기타' })),
+        expenses: parsed.expenses ?? [],
       };
     }
   } catch {
@@ -39,6 +41,7 @@ function initialState(): AppState {
     tripPlaces: [],
     itinerary: [],
     vouchers: [],
+    expenses: [],
     drafts: {},
     activeTripId: null,
     filter: EMPTY_FILTER,
@@ -79,6 +82,10 @@ export interface Store {
   addVoucher(v: Omit<Voucher, 'id' | 'createdAt'>): void;
   updateVoucher(id: string, patch: Partial<Voucher>): void;
   deleteVoucher(id: string): void;
+  // 지출
+  addExpense(e: Omit<Expense, 'id' | 'createdAt'>): void;
+  deleteExpense(id: string): void;
+  expensesOf(tripId: string): Expense[];
 }
 
 const StoreContext = createContext<Store | null>(null);
@@ -168,6 +175,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           tripPlaces: s.tripPlaces.filter((tp) => tp.tripId !== id),
           itinerary: s.itinerary.filter((i) => i.tripId !== id),
           vouchers: s.vouchers.filter((v) => v.tripId !== id),
+          expenses: s.expenses.filter((e) => e.tripId !== id),
           activeTripId: s.activeTripId === id ? null : s.activeTripId,
         }));
       },
@@ -330,6 +338,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
       deleteVoucher(id) {
         setState((s) => ({ ...s, vouchers: s.vouchers.filter((v) => v.id !== id) }));
+      },
+
+      addExpense(e) {
+        setState((s) => ({
+          ...s,
+          expenses: [{ ...e, id: uid(), createdAt: new Date().toISOString() }, ...s.expenses],
+        }));
+      },
+      deleteExpense(id) {
+        setState((s) => ({ ...s, expenses: s.expenses.filter((e) => e.id !== id) }));
+      },
+      expensesOf(tripId) {
+        return state.expenses.filter((e) => e.tripId === tripId);
       },
     };
   }, [state]);

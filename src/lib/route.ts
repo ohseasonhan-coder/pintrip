@@ -31,6 +31,10 @@ export function scheduleDay(items: ItineraryItem[], places: Map<string, Place>, 
     if (item.fixedStartMin != null && item.fixedStartMin > start) {
       start = item.fixedStartMin; // 예약시간까지 대기
     }
+    // 영업 시작 전 도착이면 오픈 시간까지 대기 (기획안 #3)
+    if (!isMeal && place?.openMin != null && place.openMin > start) {
+      start = place.openMin;
+    }
     const duration = item.durationMin > 0 ? item.durationMin : place ? placeStay(place) : 60;
     cursor = start + duration;
     if (place) prev = place; // 식사는 위치를 바꾸지 않는다
@@ -269,4 +273,14 @@ export function daySummary(dayItems: ItineraryItem[], trip: Trip): DaySummary {
     over: endMin > trip.dayEndMin,
     loose: endMin - trip.dayStartMin < capacity * 0.4,
   };
+}
+
+// 일정 항목의 영업시간 경고 (기획안 #3). weekday = 해당 날짜의 요일(0=일..6=토)
+export function hoursWarning(item: ItineraryItem, place: Place | undefined, weekday: number): string | null {
+  if (!place || item.kind === 'meal') return null;
+  if (place.closedDays && place.closedDays.includes(weekday)) return '휴무일';
+  const end = item.startMin + item.durationMin;
+  if (place.closeMin != null && end > place.closeMin) return '영업 종료 후';
+  if (place.openMin != null && item.startMin < place.openMin) return '영업 전';
+  return null;
 }

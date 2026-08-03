@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import type { Category, Place, Priority } from '../types';
-import { CATEGORIES, PRIORITIES } from '../types';
+import { CATEGORIES, PRIORITIES, WEEKDAYS, fmtTime, parseTime } from '../types';
 import MapView from './MapView';
 
 // 통합 장소 입력 (기획안 7.1) — 검색 자동채움 / 직접 입력 / 지도 탭 위치 지정
@@ -18,9 +18,10 @@ interface GeoResult {
 }
 
 // 지오코딩도 제공자 교체 지점 — 현재는 OSM Nominatim, 추후 Google Places Autocomplete
-async function geocode(q: string): Promise<GeoResult[]> {
-  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&accept-language=ko&q=${encodeURIComponent(q)}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
+// signal로 이전 요청 취소 지원 (#4 안정화)
+async function geocode(q: string, signal: AbortSignal): Promise<GeoResult[]> {
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=ko&q=${encodeURIComponent(q)}`;
+  const res = await fetch(url, { headers: { Accept: 'application/json' }, signal });
   if (!res.ok) throw new Error('검색 실패');
   const data = (await res.json()) as Array<{
     display_name: string;
@@ -61,11 +62,25 @@ export default function PlaceForm({ initial, onClose }: Props) {
   const [stayMin, setStayMin] = useState<string>(initial?.stayMin ? String(initial.stayMin) : '');
   const [lat, setLat] = useState<number | undefined>(initial?.lat);
   const [lng, setLng] = useState<number | undefined>(initial?.lng);
+  // 영업 정보 (#3)
+  const [openTime, setOpenTime] = useState(initial?.openMin != null ? fmtTime(initial.openMin) : '');
+  const [closeTime, setCloseTime] = useState(initial?.closeMin != null ? fmtTime(initial.closeMin) : '');
+  const [closedDays, setClosedDays] = useState<number[]>(initial?.closedDays ?? []);
+  const [needsReservation, setNeedsReservation] = useState(initial?.needsReservation ?? false);
+  const [hoursOpen, setHoursOpen] = useState(false);
   const [results, setResults] = useState<GeoResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [showMap, setShowMap] = useState(false);
   const searchTimer = useRef<number | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimer.current) window.clearTimeout(searchTimer.current);
+      abortRef.current?.abort();
+    };
+  }, []);
 
   // 중복 감지 (기획안 7.2): 같은 이름+도시가 이미 있으면 안내
   const duplicate =
@@ -75,21 +90,34 @@ export default function PlaceForm({ initial, onClose }: Props) {
   function runSearch(q: string) {
     setName(q);
     if (searchTimer.current) window.clearTimeout(searchTimer.current);
+    abortRef.current?.abort(); // 이전 검색 취소
     if (q.trim().length < 2) {
       setResults([]);
+      setSearching(false);
+      setSearchError('');
       return;
     }
+    setSearching(true);
+    setSearchError('');
     searchTimer.current = window.setTimeout(async () => {
-      setSearching(true);
-      setSearchError('');
+      const ctrl = new AbortController();
+      abortRef.current = ctrl;
       try {
-        setResults(await geocode(q));
-      } catch {
-        setSearchError('검색에 실패했습니다. 직접 입력해 주세요.');
-      } finally {
+        const res = await geocode(q, ctrl.signal);
+        if (!ctrl.signal.aborted) {
+          setResults(res);
+          setSearching(false);
+        }
+      } catch (e) {
+        if ((e as Error).name === 'AbortError') return; // 새 검색으로 대체됨
+        setSearchError('검색 서버 응답이 없습니다. 이름·국가·도시를 직접 입력하거나 지도에서 위치를 지정하세요.');
         setSearching(false);
       }
-    }, 600);
+    }, 450);
+  }
+
+  function toggleClosedDay(d: number) {
+    setClosedDays((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
   }
 
   function applyResult(r: GeoResult) {
@@ -116,6 +144,10 @@ export default function PlaceForm({ initial, onClose }: Props) {
       memo: memo.trim() || undefined,
       sourceUrl: sourceUrl.trim() || undefined,
       stayMin: stayMin ? parseInt(stayMin, 10) : undefined,
+      openMin: openTime ? parseTime(openTime) : undefined,
+      closeMin: closeTime ? parseTime(closeTime) : undefined,
+      closedDays: closedDays.length ? closedDays : undefined,
+      needsReservation: needsReservation || undefined,
       lat,
       lng,
     };
@@ -230,6 +262,45 @@ export default function PlaceForm({ initial, onClose }: Props) {
             </div>
           )}
         </div>
+
+        {/* 영업 정보 (#3) — 접어두어 화면을 단순하게 */}
+        <button type="button" className="collapse-toggle" onClick={() => setHoursOpen((v) => !v)}>
+          {hoursOpen ? '▲ 영업시간·휴무 접기' : '▼ 영업시간·휴무·예약 (선택)'}
+        </button>
+        {hoursOpen && (
+          <>
+            <div className="field-row">
+              <label className="field">
+                <span>영업 시작</span>
+                <input type="time" value={openTime} onChange={(e) => setOpenTime(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>영업 종료</span>
+                <input type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} />
+              </label>
+            </div>
+            <div className="field">
+              <span>정기 휴무</span>
+              <div className="chip-wrap">
+                {WEEKDAYS.map((w, d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`chip ${closedDays.includes(d) ? 'chip-on' : ''}`}
+                    onClick={() => toggleClosedDay(d)}
+                  >
+                    {w}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="toggle-row">
+              <span>예약 필요</span>
+              <input type="checkbox" checked={needsReservation} onChange={(e) => setNeedsReservation(e.target.checked)} />
+            </label>
+            <div className="hint">추천 루트가 휴무일을 피하고 영업시간 밖 방문을 알려줍니다.</div>
+          </>
+        )}
 
         <label className="field">
           <span>메모</span>

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { distinct, useStore } from '../store';
-import type { Category, ItineraryItem, Trip, TravelMode, TripPace } from '../types';
+import type { Category, ExpenseCategory, ItineraryItem, Trip, TravelMode, TripPace } from '../types';
 import {
   CATEGORIES,
   CATEGORY_COLORS,
+  EXPENSE_CATEGORIES,
+  EXPENSE_CATEGORY_META,
   TRAVEL_MODES,
   TRIP_PACES,
   dateLabel,
@@ -12,7 +14,7 @@ import {
   tripDate,
   tripDays,
 } from '../types';
-import { daySummary } from '../lib/route';
+import { daySummary, hoursWarning } from '../lib/route';
 import MapView from '../components/MapView';
 import type { MapPin } from '../map/MapAdapter';
 
@@ -377,6 +379,7 @@ function TripDetail({ trip, onAddPlaces }: { trip: Trip; onAddPlaces: () => void
               const p = placesById.get(item.placeId);
               if (!p) return null;
               const placeNo = dayItems.slice(0, idx + 1).filter((x) => x.kind !== 'meal').length;
+              const warn = hoursWarning(item, p, new Date(tripDate(trip, safeDay) + 'T00:00:00').getDay());
               return (
                 <div key={item.id}>
                   {item.travelFromPrevMin > 0 && (
@@ -402,6 +405,12 @@ function TripDetail({ trip, onAddPlaces }: { trip: Trip; onAddPlaces: () => void
                         {p.district ?? p.city} · {p.category}
                         {item.fixedStartMin != null && ` · 예약 ${fmtTime(item.fixedStartMin)}`}
                       </div>
+                      {(warn || p.needsReservation) && (
+                        <div className="badge-row">
+                          {warn && <span className="warn-badge">⚠ {warn}</span>}
+                          {p.needsReservation && <span className="resv-badge">예약 필요</span>}
+                        </div>
+                      )}
                     </div>
                     <span className="itin-chevron">›</span>
                   </button>
@@ -437,6 +446,9 @@ function TripDetail({ trip, onAddPlaces }: { trip: Trip; onAddPlaces: () => void
         </>
       )}
 
+      {/* STEP 3 — 지출 관리 (기획안 12장 Expense) */}
+      <ExpensesSection trip={trip} />
+
       {settingsOpen && <TripForm initial={trip} onClose={() => setSettingsOpen(false)} />}
       {editItem && (
         <ItemEditSheet
@@ -447,6 +459,118 @@ function TripDetail({ trip, onAddPlaces }: { trip: Trip; onAddPlaces: () => void
         />
       )}
     </div>
+  );
+}
+
+// 여행별 지출 관리 (기획안 #5)
+function ExpensesSection({ trip }: { trip: Trip }) {
+  const store = useStore();
+  const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [category, setCategory] = useState<ExpenseCategory>('식비');
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+
+  const expenses = store.expensesOf(trip.id);
+  const total = expenses.reduce((sum, e) => sum + e.amount, 0);
+
+  // 카테고리별 합계
+  const byCat = useMemo(() => {
+    const m = new Map<ExpenseCategory, number>();
+    expenses.forEach((e) => m.set(e.category, (m.get(e.category) ?? 0) + e.amount));
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [expenses]);
+
+  function fmtWon(n: number): string {
+    return n.toLocaleString('ko-KR');
+  }
+
+  function add() {
+    const amt = parseInt(amount.replace(/[^0-9]/g, ''), 10);
+    if (!title.trim() || !amt) return;
+    store.addExpense({ tripId: trip.id, category, title: title.trim(), amount: amt });
+    setTitle('');
+    setAmount('');
+    setAdding(false);
+  }
+
+  return (
+    <section className="build-step">
+      <button className="step-head" onClick={() => setOpen((v) => !v)}>
+        <span className="step-badge step-badge-neutral">💳</span>
+        <span className="step-title">지출</span>
+        <span className="step-count">{total > 0 ? `${fmtWon(total)}원` : '0원'}</span>
+        <span className="itin-chevron">{open ? '⌄' : '›'}</span>
+      </button>
+      {open && (
+        <div className="expense-body">
+          {byCat.length > 0 && (
+            <div className="expense-cats">
+              {byCat.map(([c, v]) => (
+                <div key={c} className="expense-cat-chip">
+                  {EXPENSE_CATEGORY_META[c].icon} {c} {fmtWon(v)}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="expense-list">
+            {expenses.length === 0 && <div className="step-hint">아직 지출 기록이 없어요.</div>}
+            {expenses.map((e) => (
+              <div key={e.id} className="expense-row">
+                <span className="expense-icon">{EXPENSE_CATEGORY_META[e.category].icon}</span>
+                <div className="itin-body">
+                  <div className="place-card-title">{e.title}</div>
+                  <div className="place-card-sub">{e.category}</div>
+                </div>
+                <span className="expense-amt">{fmtWon(e.amount)}원</span>
+                <button className="row-remove" onClick={() => store.deleteExpense(e.id)}>
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {adding ? (
+            <div className="expense-form">
+              <div className="chip-wrap">
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <button key={c} className={`chip ${category === c ? 'chip-on' : ''}`} onClick={() => setCategory(c)}>
+                    {EXPENSE_CATEGORY_META[c].icon} {c}
+                  </button>
+                ))}
+              </div>
+              <div className="field-row">
+                <label className="field">
+                  <span>내용</span>
+                  <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="예: 라멘" autoFocus />
+                </label>
+                <label className="field">
+                  <span>금액(원)</span>
+                  <input
+                    inputMode="numeric"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    placeholder="12000"
+                  />
+                </label>
+              </div>
+              <div className="sheet-actions">
+                <button className="btn btn-ghost" onClick={() => setAdding(false)}>
+                  취소
+                </button>
+                <button className="btn btn-primary" onClick={add}>
+                  추가
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button className="btn btn-ghost" onClick={() => setAdding(true)}>
+              + 지출 추가
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
