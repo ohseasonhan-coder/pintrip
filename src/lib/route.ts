@@ -1,6 +1,7 @@
 import type { ItineraryItem, Place, Trip, TripPace } from '../types';
 import { DEFAULT_STAY_MIN, MEAL_SLOTS, PRIORITIES, TRIP_PACES, tripDays, uid } from '../types';
-import { distanceKm, nearestNeighborOrder, travelMinutes } from './geo';
+import { nearestNeighborOrder } from './geo';
+import { edgeMinutes } from '../route/RouteProvider';
 
 // ─── 추천 루트 생성 및 시간 재계산 ───────────────────────────
 // 추천 루트는 '정답'이 아니라 편집 가능한 초안이다 (기획안 9.1).
@@ -25,7 +26,12 @@ export function scheduleDay(items: ItineraryItem[], places: Map<string, Place>, 
     const place = isMeal ? undefined : places.get(item.placeId);
     let travel = 0;
     if (!isMeal && prev && place && prev.lat != null && prev.lng != null && place.lat != null && place.lng != null) {
-      travel = travelMinutes(distanceKm(prev.lat, prev.lng, place.lat, place.lng), trip.mode);
+      // 캐시에 실제 경로값이 있으면 사용, 없으면 직선거리 추정 (제공자 분리)
+      travel = edgeMinutes(
+        { lat: prev.lat, lng: prev.lng },
+        { lat: place.lat, lng: place.lng },
+        trip.mode,
+      );
     }
     let start = cursor + travel;
     if (item.fixedStartMin != null && item.fixedStartMin > start) {

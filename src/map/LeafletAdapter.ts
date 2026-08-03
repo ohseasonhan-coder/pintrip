@@ -1,5 +1,6 @@
 import L from 'leaflet';
 import type { MapAdapter, MapPin } from './MapAdapter';
+import { getTileSource } from './tileSource';
 
 export class LeafletAdapter implements MapAdapter {
   private map: L.Map | null = null;
@@ -12,10 +13,8 @@ export class LeafletAdapter implements MapAdapter {
   mount(el: HTMLElement, center: { lat: number; lng: number }, zoom: number): void {
     this.map = L.map(el, { zoomControl: false }).setView([center.lat, center.lng], zoom);
     L.control.zoom({ position: 'bottomright' }).addTo(this.map);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors',
-    }).addTo(this.map);
+    const tiles = getTileSource();
+    L.tileLayer(tiles.url, { maxZoom: tiles.maxZoom, attribution: tiles.attribution }).addTo(this.map);
     this.map.on('click', (e: L.LeafletMouseEvent) => {
       this.mapClickCb?.(e.latlng.lat, e.latlng.lng);
     });

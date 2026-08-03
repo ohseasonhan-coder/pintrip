@@ -13,6 +13,8 @@ import type {
 } from './types';
 import { EMPTY_FILTER, uid } from './types';
 import { generateDraft, insertMeals, reoptimizeDay, scheduleTrip } from './lib/route';
+import { cacheMatrix } from './route/RouteProvider';
+import { getRouteProvider } from './route/providers';
 import { seedPlaces } from './seed';
 
 const STORAGE_KEY = 'pintrip-v1';
@@ -215,23 +217,49 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       },
 
       generateRoute(tripId) {
-        setState((s) => {
-          const trip = s.trips.find((t) => t.id === tripId);
-          if (!trip) return s;
-          const selected = s.tripPlaces
-            .filter((tp) => tp.tripId === tripId)
-            .map((tp) => s.places.find((p) => p.id === tp.placeId))
-            .filter((p): p is Place => !!p);
-          // 1) 지역별 하루 채우기 → 2) 시간 계산 → 3) 식사 삽입 → 4) 재계산
-          const plan = generateDraft(trip, selected);
-          const scheduled = scheduleTrip(plan.items, s.places, trip);
-          const withMeals = scheduleTrip(insertMeals(scheduled, s.places, trip), s.places, trip);
-          return {
-            ...s,
-            itinerary: [...s.itinerary.filter((i) => i.tripId !== tripId), ...withMeals],
-            drafts: { ...s.drafts, [tripId]: withMeals },
-          };
-        });
+        const trip = state.trips.find((t) => t.id === tripId);
+        if (!trip) return;
+        const selected = state.tripPlaces
+          .filter((tp) => tp.tripId === tripId)
+          .map((tp) => state.places.find((p) => p.id === tp.placeId))
+          .filter((p): p is Place => !!p);
+        const points = selected
+          .filter((p) => p.lat != null && p.lng != null)
+          .map((p) => ({ lat: p.lat!, lng: p.lng! }));
+
+        // 실제 스케줄링 적용 (캐시에 실제 경로값이 있으면 자동 반영됨)
+        const apply = () =>
+          setState((s) => {
+            const t = s.trips.find((x) => x.id === tripId);
+            if (!t) return s;
+            const sel = s.tripPlaces
+              .filter((tp) => tp.tripId === tripId)
+              .map((tp) => s.places.find((p) => p.id === tp.placeId))
+              .filter((p): p is Place => !!p);
+            // 1) 지역별 하루 채우기 → 2) 시간 계산 → 3) 식사 삽입 → 4) 재계산
+            const plan = generateDraft(t, sel);
+            const scheduled = scheduleTrip(plan.items, s.places, t);
+            const withMeals = scheduleTrip(insertMeals(scheduled, s.places, t), s.places, t);
+            return {
+              ...s,
+              itinerary: [...s.itinerary.filter((i) => i.tripId !== tripId), ...withMeals],
+              drafts: { ...s.drafts, [tripId]: withMeals },
+            };
+          });
+
+        // 실제 경로 제공자(키 있을 때)면 매트릭스를 먼저 구해 캐시에 채운 뒤 스케줄
+        const provider = getRouteProvider();
+        if (provider.real && points.length >= 2) {
+          provider
+            .matrix(points, trip.mode)
+            .then((m) => {
+              cacheMatrix(points, trip.mode, m);
+              apply();
+            })
+            .catch(() => apply()); // 실패 시 추정치로 진행
+        } else {
+          apply();
+        }
       },
       itineraryOf(tripId) {
         return state.itinerary
